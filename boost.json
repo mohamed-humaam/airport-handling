@@ -1,0 +1,11 @@
+{
+    "agents": [
+        "claude_code",
+        "opencode"
+    ],
+    "editors": [
+        "phpstorm"
+    ],
+    "guidelines": [],
+    "herd_mcp": true
+}
