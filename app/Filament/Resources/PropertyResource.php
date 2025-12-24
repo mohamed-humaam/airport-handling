@@ -2,13 +2,20 @@
 
 namespace App\Filament\Resources;
 
-use App\Filament\Components\UserSelectWithCreate;
 use App\Filament\Resources\PropertyResource\Pages;
 use App\Models\Central\Tenant;
 use App\Models\Property;
 use App\Enums\PropertyAccessLevel;
 use App\Enums\PropertyRelationshipType;
+use App\Enums\TenantRole;
 use Filament\Forms;
+use Filament\Infolists\Infolist;
+use Filament\Infolists\Components\Section;
+use Filament\Infolists\Components\TextEntry;
+use Filament\Infolists\Components\RepeatableEntry;
+use Filament\Forms\Get;
+use Filament\Forms\Set;
+use Filament\Forms\Components\Repeater;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Illuminate\Database\Eloquent\Builder;
@@ -28,13 +35,11 @@ class PropertyResource extends Resource
 
         $user = auth()->user();
 
-        // Get tenant IDs the user has access to
         $userTenantIds = $user->tenants()
             ->wherePivot('active', true)
-            ->pluck('tenants.id'); // Specify table name to avoid ambiguity
+            ->pluck('tenants.id');
 
         if ($userTenantIds->isEmpty()) {
-            // User has no tenant access, return empty query
             return $query->whereRaw('1 = 0');
         }
 
@@ -49,12 +54,15 @@ class PropertyResource extends Resource
     {
         $user = auth()->user();
 
-        // Get tenants the user can manage (owner or ops_manager role)
+        // Tenants the user can manage (owner or ops_manager role)
         $availableTenants = $user->tenants()
             ->wherePivot('active', true)
-            ->wherePivotIn('role', ['owner', 'ops_manager'])
-            ->orderBy('tenants.name') // Specify table name
-            ->pluck('tenants.name', 'tenants.id'); // Specify table name for both
+            ->wherePivotIn('role', [
+                TenantRole::Owner->value,
+                TenantRole::OpsManager->value,
+            ])
+            ->orderBy('tenants.name')
+            ->pluck('tenants.name', 'tenants.id');
 
         return $form->schema([
             Forms\Components\Section::make('Property Information')
@@ -62,11 +70,20 @@ class PropertyResource extends Resource
                     Forms\Components\TextInput::make('name')
                         ->required()
                         ->maxLength(255)
-                        ->columnSpan(2),
+                        ->columnSpan(2)
+                        ->live(onBlur: true)
+                        ->afterStateUpdated(function (?string $state, Set $set, Get $get) {
+                            // Auto-fill code only if empty
+                            if (filled($get('code'))) {
+                                return;
+                            }
+                            $set('code', Property::makeCodeFromName($state));
+                        }),
 
                     Forms\Components\TextInput::make('code')
                         ->maxLength(50)
-                        ->unique(ignoreRecord: true),
+                        ->unique(ignoreRecord: true)
+                        ->helperText('Auto-generated from name (you can edit).'),
 
                     Forms\Components\TextInput::make('paging_board')
                         ->maxLength(255),
@@ -75,9 +92,9 @@ class PropertyResource extends Resource
 
             Forms\Components\Section::make('Tenant Access')
                 ->schema([
-                    Forms\Components\Repeater::make('tenant_links')
+                    Repeater::make('tenant_links')
                         ->label('Tenants with access')
-                        ->dehydrated(false)
+                        ->dehydrated(true)
                         ->schema([
                             Forms\Components\Select::make('tenant_id')
                                 ->label('Tenant')
@@ -91,11 +108,11 @@ class PropertyResource extends Resource
                             Forms\Components\Select::make('relationship_type')
                                 ->options(PropertyRelationshipType::options())
                                 ->required()
-                                ->default('agency'),
+                                ->default(PropertyRelationshipType::Agency->value ?? 'agency'),
 
                             Forms\Components\Select::make('access_level')
                                 ->options(PropertyAccessLevel::options())
-                                ->default('ops')
+                                ->default(PropertyAccessLevel::Ops->value ?? 'ops')
                                 ->required(),
                         ])
                         ->columns(3)
@@ -105,9 +122,39 @@ class PropertyResource extends Resource
                         ->collapsible()
                         ->itemLabel(fn (array $state): ?string =>
                         $state['tenant_id']
-                            ? Tenant::find($state['tenant_id'])?->name . ' (' . ($state['relationship_type'] ?? 'N/A') . ')'
+                            ? (Tenant::find($state['tenant_id'])?->name . ' (' . ($state['relationship_type'] ?? 'N/A') . ')')
                             : null
-                        ),
+                        )
+
+                        // ✅ Hydrate from pivot on Edit/View
+                        ->afterStateHydrated(function (Repeater $component): void {
+                            $livewire = $component->getLivewire();
+
+                            $record = method_exists($livewire, 'getRecord')
+                                ? $livewire->getRecord()
+                                : ($livewire->record ?? null);
+
+                            if (! $record) {
+                                return;
+                            }
+
+                            // Don't overwrite if already has state (e.g. user editing)
+                            if (! empty($component->getState())) {
+                                return;
+                            }
+
+                            $rows = $record->tenants()
+                                ->get(['tenants.id'])
+                                ->map(fn ($tenant) => [
+                                    'tenant_id' => (string) $tenant->id,
+                                    'relationship_type' => $tenant->pivot->relationship_type,
+                                    'access_level' => $tenant->pivot->access_level,
+                                ])
+                                ->values()
+                                ->all();
+
+                            $component->state($rows);
+                        }),
                 ])
                 ->collapsed()
                 ->description('Define which tenants have access to this property')
@@ -116,6 +163,42 @@ class PropertyResource extends Resource
                 ),
         ]);
     }
+
+    public static function infolist(Infolist $infolist): Infolist
+    {
+        return $infolist
+            ->schema([
+                Section::make('Property Information')
+                    ->schema([
+                        TextEntry::make('name'),
+                        TextEntry::make('code')->badge(),
+                        TextEntry::make('paging_board')->placeholder('-'),
+                        TextEntry::make('created_at')->dateTime()->since(),
+                    ])
+                    ->columns(2),
+
+                Section::make('Tenants with access')
+                    ->schema([
+                        RepeatableEntry::make('tenants')
+                            ->label('')
+                            ->schema([
+                                TextEntry::make('name')
+                                    ->label('Tenant'),
+
+                                TextEntry::make('pivot.relationship_type')
+                                    ->label('Relationship')
+                                    ->badge(),
+
+                                TextEntry::make('pivot.access_level')
+                                    ->label('Access level')
+                                    ->badge(),
+                            ])
+                            ->columns(3),
+                    ])
+                    ->collapsible(),
+            ]);
+    }
+
 
     public static function table(Tables\Table $table): Tables\Table
     {
@@ -145,9 +228,6 @@ class PropertyResource extends Resource
                     ->dateTime()
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
-            ])
-            ->filters([
-                // Add filters if needed
             ])
             ->actions([
                 Tables\Actions\ViewAction::make(),

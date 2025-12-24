@@ -9,5 +9,15 @@ class EditTenant extends EditRecord
 {
     protected static string $resource = TenantResource::class;
 
-    // Remove mutateFormDataBeforeSave - not needed anymore
+    protected function mutateFormDataBeforeCreate(array $data): array
+    {
+        $data['slug'] = $data['slug'] ?: \App\Models\Central\Tenant::makeSlugFromName($data['name'] ?? null);
+        return $data;
+    }
+
+    protected function mutateFormDataBeforeSave(array $data): array
+    {
+        $data['slug'] = $data['slug'] ?: \App\Models\Central\Tenant::makeSlugFromName($data['name'] ?? null);
+        return $data;
+    }
 }

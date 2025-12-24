@@ -34,4 +34,16 @@ class CreateTenant extends CreateRecord
         // Go to property onboarding
         return route('filament.app.pages.switch-property');
     }
+
+//    protected function mutateFormDataBeforeCreate(array $data): array
+//    {
+//        $data['slug'] = $data['slug'] ?: \App\Models\Central\Tenant::makeSlugFromName($data['name'] ?? null);
+//        return $data;
+//    }
+//
+//    protected function mutateFormDataBeforeSave(array $data): array
+//    {
+//        $data['slug'] = $data['slug'] ?: \App\Models\Central\Tenant::makeSlugFromName($data['name'] ?? null);
+//        return $data;
+//    }
 }

@@ -8,6 +8,8 @@ use App\Models\Central\Tenant;
 use App\Enums\TenantRole;
 use App\Enums\TenantType;
 use Filament\Forms;
+use Filament\Forms\Get;
+use Filament\Forms\Set;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Illuminate\Database\Eloquent\Builder;
@@ -40,12 +42,16 @@ class TenantResource extends Resource
         return $form->schema([
             Forms\Components\TextInput::make('name')
                 ->required()
-                ->maxLength(255),
+                ->live(onBlur: true)
+                ->afterStateUpdated(function (?string $state, Set $set, Get $get) {
+                    if (filled($get('slug'))) return;
+                    $set('slug', Tenant::makeSlugFromName($state));
+                }),
 
             Forms\Components\TextInput::make('slug')
                 ->required()
-                ->maxLength(255)
-                ->unique(ignoreRecord: true),
+                ->unique(ignoreRecord: true)
+                ->helperText('Auto-generated from name. You can change it (e.g. fmtm).'),
 
             Forms\Components\Select::make('type')
                 ->options(TenantType::options())

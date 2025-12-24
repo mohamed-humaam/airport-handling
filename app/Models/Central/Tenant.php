@@ -8,6 +8,7 @@ use App\Models\User;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Stancl\Tenancy\Database\Concerns\HasDomains;
 use Stancl\Tenancy\Database\Models\Tenant as BaseTenant;
 
@@ -30,9 +31,6 @@ class Tenant extends BaseTenant
         'active' => 'boolean',
     ];
 
-    /**
-     * Tell Stancl which columns exist physically on the table
-     */
     public static function getCustomColumns(): array
     {
         return [
@@ -45,9 +43,38 @@ class Tenant extends BaseTenant
         ];
     }
 
+    /**
+     * Default slug from name: "Follow Me to Maldives" -> "follow-me-to-maldives"
+     */
+    public static function makeSlugFromName(?string $name): string
+    {
+        return Str::slug($name ?? '');
+    }
+
+    /**
+     * Optional acronym helper: "Follow Me to Maldives" -> "fmtm"
+     */
+    public static function makeAcronymSlugFromName(?string $name): string
+    {
+        $words = preg_split('/\s+/', trim((string) $name), -1, PREG_SPLIT_NO_EMPTY);
+
+        $acronym = collect($words)
+            ->map(fn ($w) => Str::substr($w, 0, 1))
+            ->implode('');
+
+        return Str::lower($acronym);
+    }
+
     protected static function booted(): void
     {
-        // After save completes, update the data field with a direct query
+        // Auto-generate slug if missing
+        static::saving(function (Tenant $tenant) {
+            if (blank($tenant->slug) && filled($tenant->name)) {
+                $tenant->slug = static::makeSlugFromName($tenant->name);
+            }
+        });
+
+        // Your existing saved() hook for data column
         static::saved(function (Tenant $tenant) {
             $currentData = is_array($tenant->data) ? $tenant->data : [];
 
@@ -59,7 +86,6 @@ class Tenant extends BaseTenant
                 'active'   => $tenant->active,
             ]);
 
-            // Use raw query to avoid triggering save again
             DB::table('tenants')
                 ->where('id', $tenant->id)
                 ->update(['data' => json_encode($updatedData)]);
